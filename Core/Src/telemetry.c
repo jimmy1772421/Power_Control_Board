@@ -12,34 +12,19 @@
 
 extern USBD_HandleTypeDef hUsbDeviceFS;
 
-#define TELEMETRY_BUFFER_SIZE 96U
+#define TELEMETRY_BUFFER_SIZE 512U
 
 // Must remain valid until the USB transfer finishes.
 static uint8_t tx_buffer[TELEMETRY_BUFFER_SIZE];
 
-bool Telemetry_Send(uint32_t timestamp_ms,
-                    const Measurements *measurements)
+bool Telemetry_Send(uint32_t now, uint32_t sample_ms,
+                    const Measurements *m, const Control *c)
 {
-    if (measurements == NULL) {
-        return false;
-    }
-
-    // Format separately so we never overwrite an active USB buffer.
+    static uint32_t sequence;
     char line[TELEMETRY_BUFFER_SIZE];
-
-    int length = snprintf(
-        line,
-        sizeof(line),
-        "%lu,%lu,%lu,%lu\r\n",
-        (unsigned long)timestamp_ms,
-        (unsigned long)measurements->vin_mv,
-        (unsigned long)measurements->vout_mv,
-        (unsigned long)measurements->current_ma
-    );
-
-    if (length <= 0 || (size_t)length >= sizeof(line)) {
-        return false;
-    }
+    size_t length = Telemetry_Format(line, sizeof line, sequence++, now,
+                                     sample_ms, m, c);
+    if (!length) return false;
 
     bool accepted = false;
 

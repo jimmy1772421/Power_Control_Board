@@ -68,7 +68,7 @@ void OLED_SendCmd(uint8_t cmd) {
 void OLED_Init() {
   OLED_SendCmd(0xAE); /*关闭显示 display off*/
 
-  OLED_SendCmd(0x02); /*设置列起始地址 set lower column address*/
+  OLED_SendCmd(0x00); /*设置列起始地址 set lower column address*/
   OLED_SendCmd(0x10); /*设置列结束地址 set higher column address*/
 
   OLED_SendCmd(0x40); /*设置起始行 set display start line*/
@@ -161,15 +161,23 @@ void OLED_NewFrame() {
  * @brief 将当前显存显示到屏幕上
  * @note 此函数是移植本驱动时的重要函数 将本驱动库移植到其他驱动芯片时应根据实际情况修改此函数
  */
-void OLED_ShowFrame() {
-  static uint8_t sendBuffer[OLED_COLUMN + 1];
-  sendBuffer[0] = 0x40;
-  for (uint8_t i = 0; i < OLED_PAGE; i++) {
-    OLED_SendCmd(0xB0 + i); // 设置页地址
-    OLED_SendCmd(0x02);     // 设置列地址低4位
-    OLED_SendCmd(0x10);     // 设置列地址高4位
-    memcpy(sendBuffer + 1, OLED_GRAM[i], OLED_COLUMN);
-    OLED_Send(sendBuffer, OLED_COLUMN + 1);
+// SSD1315 pages start at column zero. Send one page per main-loop
+// iteration so measurements continue while the display refreshes.
+bool OLED_ShowPage(uint8_t page) {
+  static uint8_t data[OLED_COLUMN + 1];
+  if (page >= OLED_PAGE) return false;
+  uint8_t commands[] = {0x00, (uint8_t)(0xB0 + page), 0x00, 0x10};
+  if (HAL_I2C_Master_Transmit(&hi2c1, OLED_ADDRESS, commands,
+                              sizeof commands, 10) != HAL_OK) return false;
+  data[0] = 0x40;
+  memcpy(data + 1, OLED_GRAM[page], OLED_COLUMN);
+  return HAL_I2C_Master_Transmit(&hi2c1, OLED_ADDRESS, data,
+                                 sizeof data, 25) == HAL_OK;
+}
+
+void OLED_ShowFrame(void) {
+  for (uint8_t i = 0; i < OLED_PAGE; ++i) {
+    if (!OLED_ShowPage(i)) break;
   }
 }
 
