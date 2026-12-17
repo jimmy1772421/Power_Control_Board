@@ -55,12 +55,28 @@ void Control_Sample(Control *c, const Measurements *m)
     c->sample_ok = true;
     if (c->state != RUNNING) return;
 
+    // Retain the previous voltage ceiling during a commanded decrease.
+    // As the measured output falls, tighten that ceiling monotonically.
+    // Never learn a higher ceiling from an unexpectedly high measurement.
+    uint32_t ceiling = c->command_mv + 1500;
+    if (c->discharging && c->discharge_ceiling_mv > ceiling)
+        ceiling = c->discharge_ceiling_mv;
+
     // Supervision only. Never increase drive to compensate for a lost sense lead.
-    if (m->vout_mv > c->command_mv + 1500 ||
+    if (m->vout_mv > ceiling ||
         (c->running_ms >= 100 && m->vout_mv < 2000)) {
         c->state = TRACK_FAULT;
     } else if (m->vout_mv + 1500 >= c->command_mv) {
         c->mismatch_ms = 0;
+    }
+    if (c->discharging) {
+        uint32_t measured_ceiling = m->vout_mv + 1500;
+        if (measured_ceiling < c->discharge_ceiling_mv)
+            c->discharge_ceiling_mv = measured_ceiling;
+        if (m->vout_mv <= c->command_mv + 500) {
+            c->discharging = false;
+            c->discharge_ms = 0;
+        }
     }
 }
 
@@ -97,6 +113,8 @@ void Control_Tick(Control *c, unsigned ab, bool pressed)
 
     if (c->state != RUNNING) {
         c->command_mv = START_MV;
+        c->discharging = false;
+        c->discharge_ms = 0;
         return;
     }
     // Hold 5 V through startup, then slew at 10 V/s in either direction.
@@ -108,9 +126,20 @@ void Control_Tick(Control *c, unsigned ab, bool pressed)
         c->state = TRACK_FAULT;
         return;
     }
+    if (c->discharging && ++c->discharge_ms >= 60000) {
+        c->state = DISCHARGE_FAULT;
+        return;
+    }
     uint32_t goal = (uint32_t)c->target_v * 1000;
     if (c->command_mv < goal) c->command_mv += 10;
-    if (c->command_mv > goal) c->command_mv -= 10;
+    if (c->command_mv > goal) {
+        if (!c->discharging) {
+            c->discharging = true;
+            c->discharge_ms = 0;
+            c->discharge_ceiling_mv = c->command_mv + 1500;
+        }
+        c->command_mv -= 10;
+    }
 }
 
 uint32_t Control_DacCode(const Control *c)

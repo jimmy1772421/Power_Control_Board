@@ -8,7 +8,14 @@ shows the measured voltage. Iout requires a connected and calibrated IMONOUT.
 
 * Boot starts at 5 V, OFF. Turning while off only changes the preset.
 * Release the knob first, then hold for one second to enable. The converter
-  starts with a 5 V command for 100 ms and ramps at 10 V/s.
+  starts with a 5 V command for 100 ms and ramps its command at 10 V/s.
+* On a downward adjustment, FALL allows the measured output to discharge.
+  Actual Vout can remain above SET until the output capacitors discharge.
+  The previous command plus 1.5 V is the initial upper limit, which tightens
+  as measured Vout falls. A rise beyond that limit still trips OUT ERR.
+  Falling within 0.5 V of the command ends this interval. Failure to settle
+  within 60 seconds trips DRAIN ERR. The firmware does not actively discharge
+  the capacitors or change the LM5177 operating mode.
 * Press once to disable. After a fault, press to acknowledge, release, and
   hold again to restart. OFF requests shutdown. Measure Vout before touching
   wiring because the output capacitors can retain charge.
@@ -47,7 +54,7 @@ actual board before use under load.
 The bench input window is 11–31 V. Starting requires Vout at or below 1 V.
 VIN ERR indicates an arm/supply check failed. ADC ERR indicates invalid or
 stale readings during operation. OUT ERR includes residual output at start,
-overshoot above command by more than 1.5 V, missing feedback after startup,
+overshoot above the applicable voltage ceiling, missing feedback after startup,
 or persistent undershoot. OLED ERR indicates lost display communication.
 The checks depend on MCU power, SysTick, intact wiring and ADC accuracy.
 They cannot prevent a fast overvoltage, a disconnected EN wire, or a reset

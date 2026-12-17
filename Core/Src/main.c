@@ -111,6 +111,7 @@ static const char *Output_Label(OutputState state)
     case SUPPLY_FAULT: return "VIN ERR";
     case SENSE_FAULT: return "ADC ERR";
     case TRACK_FAULT: return "OUT ERR";
+    case DISCHARGE_FAULT: return "DRAIN ERR";
     default: return "OLED ERR";
   }
 }
@@ -205,6 +206,7 @@ int main(void)
       __disable_irq();
       int target = control.target_v;
       OutputState state = control.state;
+      bool discharging = control.discharging;
       __enable_irq();
 
       if (valid) {
@@ -215,7 +217,7 @@ int main(void)
 
       OLED_NewFrame();
 
-      snprintf(line, sizeof(line), "SET %2dV  %s", target, Output_Label(state));
+      snprintf(line, sizeof(line), "SET %2dV  %s", target, state == RUNNING && discharging ? "FALL" : Output_Label(state));
       OLED_PrintASCIIString(
           0, 0, line,
           &afont8x6, OLED_COLOR_NORMAL

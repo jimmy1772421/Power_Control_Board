@@ -127,5 +127,73 @@ int main(void)
         }
         assert(c.target_v == (dir > 0 ? 40 : 5));
     }
+
+    // An unloaded output can hold its previous voltage during a downward
+    // command. This must not be mistaken for a new upward overshoot.
+    start();
+    c.target_v = 20;
+    for (int i=0; i<1600; ++i) {
+        sample.vout_mv = c.command_mv;
+        ticks(1, false);
+    }
+    assert(c.command_mv == 20000 && c.state == RUNNING);
+    c.target_v = 5;
+    sample.vout_mv = 20000;
+    ticks(1500, false);
+    assert(c.state == RUNNING);
+    assert(c.command_mv == 5000);
+
+    // Decay over ten seconds with ADC sampling every 16 ms.
+    for (int i=0; i<10000; ++i) {
+        if (i % 16 == 0) {
+            sample.vout_mv = 20000 - (unsigned)i * 15 / 10;
+            Control_Sample(&c, &sample);
+        }
+        Control_Tick(&c, 3, false);
+        assert(c.state == RUNNING);
+    }
+    sample.vout_mv = 5000;
+    ticks(16, false);
+    assert(!c.discharging);
+
+    // Restore 20 V, then request 5 V while output holds charge.
+    c.target_v = 20;
+    for (int i=0; i<1600; ++i) {
+        sample.vout_mv = c.command_mv;
+        ticks(1, false);
+    }
+    c.target_v = 5;
+    sample.vout_mv = 20000;
+    ticks(1500, false);
+    Control held = c;
+    assert(c.discharging);
+    sample.vout_mv = 22000;
+    ticks(1, false);
+    assert(c.state == TRACK_FAULT); // unexpected rise still trips
+
+    c = held;
+    sample.vout_mv = 10000;
+    ticks(16, false);
+    sample.vout_mv = 12000;
+    ticks(1, false);
+    assert(c.state == TRACK_FAULT); // ceiling tightens as charge falls
+
+    c = held;
+    sample.vout_mv = 20000;
+    ticks(60001, false);
+    assert(c.state == DISCHARGE_FAULT); // bounded settling interval
+
+    c = held;
+    sample.vout_mv = 0;
+    ticks(1, false);
+    assert(c.state == TRACK_FAULT); // disconnected sense still trips
+
+    c = held;
+    for (int i=0; i<60; ++i) Control_Tick(&c, 3, false);
+    assert(c.state == SENSE_FAULT);
+
+    c = held;
+    ticks(1, true);
+    assert(c.state == OFF && !c.discharging);
     puts("control tests passed");
 }
