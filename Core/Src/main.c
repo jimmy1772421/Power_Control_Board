@@ -178,6 +178,8 @@ int main(void)
   Power_Init();
   uint32_t last_display_ms = HAL_GetTick() - 200U;
   uint32_t last_sample_ms = HAL_GetTick() - 10U;
+  uint32_t last_telemetry_ms = HAL_GetTick();
+  uint32_t sample_ms = 0;
   uint8_t page = 8;
   bool valid = false;
 
@@ -195,11 +197,21 @@ int main(void)
     if ((uint32_t)(now - last_sample_ms) >= 10U) {
       last_sample_ms = now;
       valid = Measurements_Read(&measurements);
+      if (valid) sample_ms = HAL_GetTick();
       // SysTick owns the output. Keep the ADC conversion outside the lock.
       __disable_irq();
       Control_Sample(&control, valid ? &measurements : NULL);
       if (control.state != RUNNING) GPIOB->BRR = POWER_ENABLE_Pin;
       __enable_irq();
+    }
+    if ((uint32_t)(now - last_telemetry_ms) >= 100U) {
+      last_telemetry_ms = now;
+      uint32_t saved_mask = __get_PRIMASK();
+      __disable_irq();
+      Control snapshot = control;
+      __set_PRIMASK(saved_mask);
+      (void)Telemetry_Send(HAL_GetTick(), sample_ms, valid ? &measurements : NULL,
+                           &snapshot);
     }
     if (page == 8 && (uint32_t)(now - last_display_ms) >= 200U) {
       last_display_ms = now;
@@ -208,10 +220,6 @@ int main(void)
       OutputState state = control.state;
       bool discharging = control.discharging;
       __enable_irq();
-
-      if (valid) {
-        (void)Telemetry_Send(now, &measurements);
-      }
 
       char line[32];
 
@@ -348,3 +356,4 @@ void assert_failed(uint8_t *file, uint32_t line)
   /* USER CODE END 6 */
 }
 #endif /* USE_FULL_ASSERT */
+
