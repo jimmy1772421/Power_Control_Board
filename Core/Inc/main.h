@@ -53,6 +53,8 @@ extern "C" {
 void Error_Handler(void);
 
 /* USER CODE BEGIN EFP */
+void Power_Tick(void);
+void Power_Kill(void);
 
 /* USER CODE END EFP */
 

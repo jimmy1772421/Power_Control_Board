@@ -27,6 +27,7 @@
 /* USER CODE BEGIN Includes */
 #include "oled.h"
 #include "measurements.h"
+#include "control.h"
 #include "telemetry.h"
 #include <stdio.h>
 /* USER CODE END Includes */
@@ -50,7 +51,9 @@
 
 /* USER CODE BEGIN PV */
 static Measurements measurements;
-static uint32_t last_display_ms = 0;
+static Control control;
+static volatile bool initialized;
+static volatile bool display_ok;
 
 /* USER CODE END PV */
 
@@ -62,6 +65,55 @@ void SystemClock_Config(void);
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
+void Power_Kill(void)
+{
+  initialized = false;
+  if (RCC->AHB2ENR & RCC_AHB2ENR_GPIOBEN) GPIOB->BRR = POWER_ENABLE_Pin;
+}
+
+static void Power_Init(void)
+{
+  GPIOB->BRR = POWER_ENABLE_Pin; // PB13 low lets Q2 clamp EN
+  GPIO_InitTypeDef inputs = {
+    .Pin = ENC_A_Pin | ENC_B_Pin | ENC_BUTTON_Pin,
+    .Mode = GPIO_MODE_INPUT, .Pull = GPIO_PULLUP
+  };
+  HAL_GPIO_Init(GPIOB, &inputs);
+
+  // CubeMX configures PA5 analog. Use the repo's CMSIS definitions
+  // directly because this project does not include the HAL DAC driver.
+  RCC->AHB2ENR |= RCC_AHB2ENR_DAC1EN;
+  (void)RCC->AHB2ENR;
+  DAC1->CR = 0;
+  DAC1->MCR = DAC_MCR_HFSEL_0; // 144 MHz AHB, buffered external DAC1_OUT2
+  Control_Init(&control, GPIOB->IDR & 3U);
+  DAC1->DHR12R2 = Control_DacCode(&control);
+  DAC1->CR = DAC_CR_EN2;
+  initialized = true;
+}
+
+void Power_Tick(void)
+{
+  if (!initialized) return;
+  uint32_t pins = GPIOB->IDR;
+  Control_Tick(&control, pins & 3U, (pins & ENC_BUTTON_Pin) == 0);
+  if (!display_ok && control.state == RUNNING) control.state = DISPLAY_FAULT;
+  if (control.state != RUNNING) GPIOB->BRR = POWER_ENABLE_Pin;
+  DAC1->DHR12R2 = Control_DacCode(&control);
+  if (control.state == RUNNING) GPIOB->BSRR = POWER_ENABLE_Pin;
+}
+
+static const char *Output_Label(OutputState state)
+{
+  switch (state) {
+    case OFF: return "OFF";
+    case RUNNING: return "ON";
+    case SUPPLY_FAULT: return "VIN ERR";
+    case SENSE_FAULT: return "ADC ERR";
+    case TRACK_FAULT: return "OUT ERR";
+    default: return "OLED ERR";
+  }
+}
 
 /* USER CODE END 0 */
 
@@ -122,8 +174,11 @@ int main(void)
   );
 
   OLED_ShowFrame();
-
-
+  Power_Init();
+  uint32_t last_display_ms = HAL_GetTick() - 200U;
+  uint32_t last_sample_ms = HAL_GetTick() - 10U;
+  uint8_t page = 8;
+  bool valid = false;
 
   /* USER CODE END 2 */
 
@@ -136,10 +191,21 @@ int main(void)
     /* USER CODE BEGIN 3 */
     uint32_t now = HAL_GetTick();
 
-    if ((uint32_t)(now - last_display_ms) >= 250U) {
+    if ((uint32_t)(now - last_sample_ms) >= 10U) {
+      last_sample_ms = now;
+      valid = Measurements_Read(&measurements);
+      // SysTick owns the output. Keep the ADC conversion outside the lock.
+      __disable_irq();
+      Control_Sample(&control, valid ? &measurements : NULL);
+      if (control.state != RUNNING) GPIOB->BRR = POWER_ENABLE_Pin;
+      __enable_irq();
+    }
+    if (page == 8 && (uint32_t)(now - last_display_ms) >= 200U) {
       last_display_ms = now;
-
-      bool valid = Measurements_Read(&measurements);
+      __disable_irq();
+      int target = control.target_v;
+      OutputState state = control.state;
+      __enable_irq();
 
       if (valid) {
         (void)Telemetry_Send(now, &measurements);
@@ -149,8 +215,9 @@ int main(void)
 
       OLED_NewFrame();
 
+      snprintf(line, sizeof(line), "SET %2dV  %s", target, Output_Label(state));
       OLED_PrintASCIIString(
-          0, 0, "Power Controller",
+          0, 0, line,
           &afont8x6, OLED_COLOR_NORMAL
       );
 
@@ -185,7 +252,15 @@ int main(void)
         );
       }
 
-      OLED_ShowFrame();
+      page = 0;
+    }
+    if (page < 8) {
+      if (!OLED_ShowPage(page)) {
+        display_ok = false;
+        page = 8;
+      } else if (++page == 8) {
+        display_ok = true;
+      }
     }
   }
   /* USER CODE END 3 */
@@ -249,6 +324,7 @@ void Error_Handler(void)
   /* USER CODE BEGIN Error_Handler_Debug */
   /* User can add his own implementation to report the HAL error return state */
   __disable_irq();
+  Power_Kill();
   while (1)
   {
   }
