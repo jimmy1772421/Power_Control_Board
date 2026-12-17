@@ -27,7 +27,7 @@
 #include <stdlib.h>
 
 // OLED器件地址
-#define OLED_ADDRESS 0x7A
+#define OLED_ADDRESS 0x78
 
 // OLED参数
 #define OLED_PAGE 8            // OLED页数
@@ -84,11 +84,14 @@ void OLED_Init() {
 
   OLED_SendCmd(0xA8); /*多路复用率 multiplex ratio*/
   OLED_SendCmd(0x3F); /*duty = 1/64*/
+  // /*
+  // OLED_SendCmd(0xAD); /*设置启动电荷泵 set charge pump enable*/
+  // OLED_SendCmd(0x8B); /*启动DC-DC */
+  //
+  // OLED_SendCmd(0x33); /*设置泵电压 set VPP 10V */
 
-  OLED_SendCmd(0xAD); /*设置启动电荷泵 set charge pump enable*/
-  OLED_SendCmd(0x8B); /*启动DC-DC */
-
-  OLED_SendCmd(0x33); /*设置泵电压 set VPP 10V */
+  OLED_SendCmd(0x8D);
+  OLED_SendCmd(0x14);
 
   OLED_SendCmd(0xC8); /*设置输出扫描方向 COM[N-1]到COM[0] Com scan direction*/
 
